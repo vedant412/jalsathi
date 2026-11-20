@@ -5,7 +5,7 @@ from fastapi import APIRouter,Depends,HTTPException
 from pydantic import Field
 from sqlalchemy import select,func
 from sqlalchemy.orm import Session
-from .db import session,User,Village,Record,Complaint,Event,Job,uid,now
+from .db import SAMPLE_COMPLAINT_REPORTER,session,User,Village,Record,Complaint,Event,Job,uid,now
 from .auth import current,require,scoped
 from .schemas import Strict
 
@@ -197,7 +197,7 @@ def release_model(key:str,body:Release,u:User=Depends(current),db:Session=Depend
 @router.get('/admin/quality')
 def quality(u:User=Depends(current),db:Session=Depends(session)):
     require(u,['admin','system_admin'])
-    q=select(Complaint)
+    q=select(Complaint).where(Complaint.reporter_id != SAMPLE_COMPLAINT_REPORTER)
     if u.role!='system_admin':q=q.where(Complaint.jurisdiction.in_(u.jurisdictions))
     complaints=list(db.scalars(q));ids=[c.id for c in complaints];events=list(db.scalars(select(Event).where(Event.complaint_id.in_(ids))))
     durations=[]

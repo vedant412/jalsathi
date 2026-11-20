@@ -1,7 +1,7 @@
 export type ReviewStatus='submitted'|'awaiting_location'|'needs_information'|'accepted'|'rejected'|'duplicate'|'withdrawn';
 export interface Profile {id:string;email:string;role:'farmer'|'admin'|'official'|'system_admin';jurisdictions:string[];preferences:Record<string,unknown>}
 export interface Village {id:string;name:string;district:string;taluka:string;jurisdiction:string;provenance:Record<string,unknown>}
-export interface Complaint {id:string;description:string;original?:string;village_id:string|null;category:string;channel?:string;review_status:ReviewStatus;service_status:string;jurisdiction:string|null;version:number;created_at:string;timeline:{kind:string;note:string;created_at:string}[]}
+export interface Complaint {id:string;description:string;original?:string;village_id:string|null;category:string;channel?:string;review_status:ReviewStatus;service_status:string;jurisdiction:string|null;version:number;created_at:string;timeline:{kind:string;note:string;created_at:string}[];sample?:boolean;reference_photo?:{title:string;creator:string;image_url:string;source_url:string;license:string;license_url:string}}
 export class ApiError extends Error {
   constructor(public status:number,message:string,public fields:Record<string,string>={}){super(message);this.name='ApiError'}
 }
@@ -24,8 +24,8 @@ async function sendRequest(url:string,options:RequestInit):Promise<Response>{
 }
 export class Api {
   constructor(public base:string,public token='',public refreshToken='',public onSession?:(token:string,refresh:string)=>void){}
-  async request<T=any>(path:string,method='GET',body?:unknown,idempotency?:string):Promise<T>{
-    const send=()=>sendRequest(this.base.replace(/\/$/,'')+'/api/v1'+path,{method,headers:{'Content-Type':'application/json',...(this.token?{Authorization:'Bearer '+this.token}:{}),...(idempotency?{'Idempotency-Key':idempotency}:{})},body:body===undefined?undefined:JSON.stringify(body)});
+  async request<T=any>(path:string,method='GET',body?:unknown,idempotency?:string,cache?:RequestCache):Promise<T>{
+    const send=()=>sendRequest(this.base.replace(/\/$/,'')+'/api/v1'+path,{method,cache,headers:{'Content-Type':'application/json',...(this.token?{Authorization:'Bearer '+this.token}:{}),...(idempotency?{'Idempotency-Key':idempotency}:{})},body:body===undefined?undefined:JSON.stringify(body)});
     let response=await send();
     if(response.status===401&&this.refreshToken&&!path.startsWith('/auth/')){
       const refreshed=await fetch(this.base+'/api/v1/auth/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({refresh_token:this.refreshToken})});

@@ -1,6 +1,6 @@
 import hashlib,hmac,json,time
 from sqlalchemy import select
-from services.api.db import Complaint,Event,Job,Record
+from services.api.db import COMPLAINT_REFERENCE_PHOTO_KIND,SAMPLE_COMPLAINT_REPORTER,Complaint,Event,Job,Record
 from services.api.config import settings
 from services.worker.main import process_one
 
@@ -9,6 +9,22 @@ def submit(c,h,v='TEST-A',key='fixture-key-0001'):
     return c.post(P+'/complaints',headers={**h,'Idempotency-Key':key},json={'village_id':v,'description':'TEST FIXTURE: water interrupted for this locality','category':'interruption','consent':True})
 def accept(c,h,t):
     return c.post(P+f'/admin/complaints/{t["id"]}/review',headers=h,json={'status':'accepted','reason':'Reviewed test evidence','sanitized_description':'TEST FIXTURE: sanitized water interruption','expected_version':t['version'],'jurisdiction':'scope-a'})
+
+def test_sample_photo_follows_complaint_access(setup):
+    c,f,h=setup
+    photo={'image_url':'https://fixture.test/reference.jpg','title':'Sample reference photo'}
+    with f.begin() as db:
+        db.add(Complaint(id='TEST-SAMPLE',reporter_id=SAMPLE_COMPLAINT_REPORTER,idempotency_key='sample-fixture-key',
+                         request_hash='fixture',original='Sample report',description='Sample report',
+                         village_id='TEST-A',jurisdiction='scope-a',category='shortage',
+                         review_status='accepted',publishable=True))
+        db.add(Record(kind=COMPLAINT_REFERENCE_PHOTO_KIND,key='TEST-SAMPLE',payload=photo))
+    for path, actor in [('/admin/complaints','s'),('/official/complaints','o')]:
+        report, = c.get(P+path,headers=h[actor]).json()
+        assert report['sample'] and report['reference_photo']==photo
+    assert c.get(P+'/official/complaints',headers=h['o2']).json()==[]
+    assert c.get(P+'/complaints/TEST-SAMPLE',headers=h['f']).status_code==404
+    assert c.get(P+'/admin/quality',headers=h['s']).json()['complaints_in_scope']==0
 
 def test_complete_flow_and_boundaries(setup):
     c,f,h=setup;t=submit(c,h['f']).json();key=t['id']

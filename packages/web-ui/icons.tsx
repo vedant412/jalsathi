@@ -16,6 +16,7 @@ const paths:Record<string,React.ReactNode>={
  chat:<><path d="M20 12a8 8 0 0 1-11.800 7L4 20l1.200-3.800A8 8 0 1 1 20 12z"/><path d="M9 11h6M9 14h4"/></>,
  landmark:<><path d="M3 9l9-5 9 5M5 9v9M9.500 9v9M14.500 9v9M19 9v9M3 20h18"/></>,
  list:<><path d="M8.500 6H20M8.500 12H20M8.500 18H20"/><circle cx="4.500" cy="6" r="1"/><circle cx="4.500" cy="12" r="1"/><circle cx="4.500" cy="18" r="1"/></>,
+ chevron:<path d="m6 9 6 6 6-6"/>,
  refresh:<><path d="M20 5v5h-5"/><path d="M4 19v-5h5"/><path d="M5.800 9A7.500 7.500 0 0 1 19 8.200L20 10M18.200 15A7.500 7.500 0 0 1 5 15.800L4 14"/></>,
  search:<><circle cx="11" cy="11" r="6.500"/><path d="M20 20l-4.200-4.200"/></>,
  alert:<><path d="M12 4l9 16H3z"/><path d="M12 10v4.500M12 17.500v.01"/></>,
@@ -30,6 +31,6 @@ export function Logo({size=36}:{size?:number}){
  return <svg role="img" aria-label="JalSathi" width={size} height={size} viewBox="0 0 48 48"><path d="M24 4S9 19 9 29a15 15 0 0 0 30 0C39 19 24 4 24 4z" fill="#2686C9"/><path d="M24 44a15 15 0 0 0 15-15c0-3.500-1.300-7-3.300-10.300C29 21 22 27 22 36c0 3 .6 5.600 2 8z" fill="#16834A"/></svg>;
 }
 export const navIcons:Record<string,string>={
- 'Overview':'overview','Maps':'pin','Complaint inbox':'inbox','Accepted & routing':'route','Village registry':'pin','Consumption baselines':'scale','Water estimates':'drop','Model lab':'flask','Sources & data flow':'flow','Markets & schemes':'store','Jobs & audit':'clock','Access & invitations':'key','AI quality':'chat',
+ 'Overview':'overview','Data':'pin','Complaint inbox':'inbox','Accepted & routing':'route','Village registry':'pin','Consumption baselines':'scale','Water estimates':'drop','Model lab':'flask','Sources & data flow':'flow','Markets & schemes':'store','Jobs & audit':'clock','Access & invitations':'key','AI quality':'chat',
  'Accepted complaints':'inbox','Jurisdiction':'landmark',
 };

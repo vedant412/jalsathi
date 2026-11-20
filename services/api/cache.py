@@ -52,10 +52,11 @@ def cached_directory_rows(namespace: str, filters: tuple, load: Callable[[], lis
     return rows
 
 
-def browser_json(content: Any, if_none_match: str | None) -> Response:
+def browser_json(content: Any, if_none_match: str | None, *, max_age: int = 0) -> Response:
     response = JSONResponse(content)
     etag = '"' + hashlib.sha256(response.body).hexdigest() + '"'
-    headers = {'Cache-Control': 'private, no-cache', 'ETag': etag, 'Vary': 'Authorization'}
+    cache_control = f'private, max-age={max_age}, must-revalidate' if max_age else 'private, no-cache'
+    headers = {'Cache-Control': cache_control, 'ETag': etag, 'Vary': 'Authorization'}
     if if_none_match:
         tags = [tag.strip().removeprefix('W/') for tag in if_none_match.split(',')]
         if etag in tags or tags == ['*']:

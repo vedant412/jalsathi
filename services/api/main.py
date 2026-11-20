@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import time
+from collections import defaultdict
 from datetime import date
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
@@ -15,7 +16,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 from .config import settings
-from .db import session, User, Village, Farm, Complaint, Event, Job, Record, ProviderMessage, now, uid
+from .db import (
+    COMPLAINT_REFERENCE_PHOTO_KIND, SAMPLE_COMPLAINT_REPORTER,
+    session, User, Village, Farm, Complaint, Event, Job, Record, ProviderMessage, now, uid,
+)
 from .auth import current, require, scoped, local_enabled, token, hash_password, verify_password
 from .schemas import Credentials, ComplaintInput, Review, Action, Message, FarmInput, BaselineInput, PlanInput, AssistantInput, UploadInput, EconomicsInput, ValidationResponse
 from .calculations import irrigation, budget
@@ -86,9 +90,13 @@ def get_complaint(db, key, user):
     c = db.get(Complaint,key)
     if not c or not visible(c,user): raise HTTPException(404,'Complaint not found')
     return c
-def detail(db,c,user):
+def detail(db,c,user,*,events=None,reference=None):
     data = raw(c)
-    events = rows(db, Event, Event.complaint_id == c.id)
+    sample = c.reporter_id == SAMPLE_COMPLAINT_REPORTER
+    if events is None:
+        events = rows(db, Event, Event.complaint_id == c.id)
+        if sample:
+            reference = latest(db, COMPLAINT_REFERENCE_PHOTO_KIND, c.id)
     events.sort(key=lambda x:x.created_at)
     if user.role == 'official':
         data = {k:data[k] for k in ['id','description','village_id','category','review_status','service_status','jurisdiction','version','created_at','admin_note']}
@@ -96,7 +104,27 @@ def detail(db,c,user):
         data['timeline'] = [{k:raw(e)[k] for k in ['kind','note','created_at']} for e in events]
         data['demo'] = True
     else: data['timeline'] = [raw(e) for e in events]
+    if sample:
+        data['sample'] = True
+        if reference is not None:
+            data['reference_photo'] = reference.payload
     return data
+
+
+def complaint_details(db, complaints, user):
+    if not complaints:
+        return []
+    events = defaultdict(list)
+    for item in rows(db, Event, Event.complaint_id.in_([c.id for c in complaints])):
+        events[item.complaint_id].append(item)
+    sample_ids = [c.id for c in complaints if c.reporter_id == SAMPLE_COMPLAINT_REPORTER]
+    references = {}
+    if sample_ids:
+        statement = select(Record).where(Record.kind == COMPLAINT_REFERENCE_PHOTO_KIND,
+                                         Record.key.in_(sample_ids)).order_by(Record.version.desc())
+        for item in db.scalars(statement):
+            references.setdefault(item.key, item)
+    return [detail(db, c, user, events=events[c.id], reference=references.get(c.id)) for c in complaints]
 def check_version(c, expected):
     if c.version != expected: raise HTTPException(409, 'Version conflict; refresh before retrying')
 
@@ -182,7 +210,7 @@ def inbox(status:str|None=None,category:str|None=None,channel:str|None=None,u:Us
     if status: query=query.where(Complaint.review_status==status)
     if category: query=query.where(Complaint.category==category)
     if channel: query=query.where(Complaint.channel==channel)
-    return [detail(db,c,u) for c in db.scalars(query)]
+    return complaint_details(db, list(db.scalars(query)), u)
 @app.post(P+'/admin/complaints/{key}/review')
 def review(key:str,body:Review,u:User=Depends(current),db:Session=Depends(session)):
     require(u,['admin','system_admin']);c=get_complaint(db,key,u);check_version(c,body.expected_version)
@@ -206,7 +234,7 @@ def review(key:str,body:Review,u:User=Depends(current),db:Session=Depends(sessio
 @app.get(P+'/official/complaints')
 def official_queue(u:User=Depends(current),db:Session=Depends(session)):
     require(u,['official'])
-    return [detail(db,c,u) for c in rows(db,Complaint,Complaint.review_status=='accepted',Complaint.publishable==True,Complaint.jurisdiction.in_(u.jurisdictions))]
+    return complaint_details(db, rows(db,Complaint,Complaint.review_status=='accepted',Complaint.publishable==True,Complaint.jurisdiction.in_(u.jurisdictions)), u)
 @app.get(P+'/official/complaints/{key}')
 def official_detail(key:str,u:User=Depends(current),db:Session=Depends(session)):
     require(u,['official']);return detail(db,get_complaint(db,key,u),u)
@@ -308,24 +336,22 @@ def baseline(key:str,body:BaselineInput,u:User=Depends(current),db:Session=Depen
 
 @app.get(P+'/markets')
 def markets(market:str|None=None,variety:str|None=None,quote_date:str|None=None,units:str|None=None,u:User=Depends(current),db:Session=Depends(session)):
-    data=rows(db,Record,Record.kind=='market')
+    from .retrieval import market_records
+    data=market_records(db)
     for key,value in [('market',market),('variety',variety),('source_date',quote_date),('units',units)]:
-        if value:data=[r for r in data if str(r.payload.get(key,''))==value]
-    return {'status':'available' if data else 'unavailable','quotes':[raw(r) for r in data],'source':'https://www.msamb.com/ApmcDetail/APMCPriceInformation','reason':None if data else 'No verified dated market quotes imported'}
+        if value and value.strip():data=[r for r in data if str(r.payload.get(key,'')).strip().casefold()==value.strip().casefold()]
+    return {'status':'available' if data else 'unavailable','quotes':[raw(r) for r in data],'source':'https://www.msamb.com/ApmcDetail/APMCPriceInformation','reason':None if data else 'No verified dated market quotes match this request'}
 @app.get(P+'/schemes')
 def schemes(u:User=Depends(current),db:Session=Depends(session)):
-    return {'status':'official_links_only','eligibility_verified':False,'documents':[raw(r) for r in rows(db,Record,Record.kind=='document')],'links':[{'title':'MahaDBT Farmer','url':'https://mahadbt.maharashtra.gov.in/Farmer/AgriLogin/AgriLogin'},{'title':'GSDA resolutions','url':'https://gsda.maharashtra.gov.in/en-important-government-resolutions/'}]}
+    from .retrieval import SCHEME_LINKS, latest_records
+    return {'status':'official_links_only','eligibility_verified':False,'documents':[raw(r) for r in latest_records(db,'document')],'links':SCHEME_LINKS}
 @app.post(P+'/assistant/messages')
 async def assistant(body:AssistantInput,u:User=Depends(current),db:Session=Depends(session)):
     limit(db,'assistant:'+u.id,10,60)
-    village(db,body.village_id)
+    v=village(db,body.village_id)
+    from .assistant_context import assistant_context
     from .integrations import explain
-    from .retrieval import retrieve_documents
-    passages=retrieve_documents(db,body.question)
-    from .supply_outlook import supply_outlook
-    supply=supply_outlook(body.village_id,u,db)
-    selected=next(r for r in supply['outlooks'] if r['days']==body.days)
-    evidence={'budget':baseline_data(db,body.village_id,body.days),'outlook':{**selected,'target':'water_supply_sufficiency','status':'unavailable' if selected['status']=='insufficient_data' else selected['status'],'assumptions':supply['assumptions']},'official_documents':passages}
+    evidence=await assistant_context(body,v,u,db)
     result=await explain(body,evidence)
     db.add(Record(kind='ai_trace',key=uid(),payload={k:v for k,v in result.items() if k not in ['text','evidence']}));db.commit();return result
 

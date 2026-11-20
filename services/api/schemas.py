@@ -82,7 +82,7 @@ class PlanInput(Strict):
 class AssistantInput(Strict):
     village_id: str
     question: str = Field(min_length=2, max_length=2000)
-    language: Literal['mr', 'en'] = 'mr'
+    language: Literal['mr', 'en', 'hi'] = 'mr'
     days: Literal[7, 15] = 7
     consent: bool = False
 class UploadInput(Strict):

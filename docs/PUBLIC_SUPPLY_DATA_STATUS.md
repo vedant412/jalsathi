@@ -68,3 +68,43 @@ The read-only file audit uses `scripts.extract_public_supply` with Python provid
 ## Validation of this update
 
 44 focused Python checks passed across collection/cache integrity, privacy, map summaries, feature engineering, urgency labels and the offline trainer. TypeScript checking, both web builds and the targeted browser check for map selection/data coverage passed. The local API was refreshed to load the collection summary. These checks validate the implementation; they do not validate a trained model or make the missing operational records available.
+
+## Weekly district tanker coverage
+
+The [checked district history](../data/water/district-tanker-history.json) contains village counts from 53 of the 84 local [WSSD reports](https://water.maharashtra.gov.in/en/document-category/tanker-report/), dated 24 February 2025 to 2 November 2026. Rows are in the reports' district order, with current district names. The source URL, PDF checksum, extraction method and printed state totals are retained per report. Text extraction and scan recognition use the village columns for the current and comparison weeks. Ambiguous scan cells were visually checked where possible. Both columns must reconcile against the six division subtotals and the state total. The remaining reports were excluded. Only adjacent reports seven days apart with identical overlapping district counts form model pairs.
+
+Run the model and the carry-forward baseline offline from the project folder:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.train_district_tanker
+```
+
+The command saves the XGBoost candidate and a district forecast with test scores in `artifacts/district-tanker/`. It uses the latest reported count, its change from the comparison week, and the season. The first run used 22 report pairs for training and six later pairs for evaluation. The mean absolute error was 2.99 villages per district for the candidate and 2.47 for carry-forward, so the output selected carry-forward. The latest published count was 904 villages as of the 2 November report.
+
+These figures describe **reported tanker service at district level**. They cannot identify villages, unmet tanker demand, trips, litres, or 7/15-day village supply sufficiency. The six-week test measures performance in that period, and forecast accuracy can vary with the season and reporting schedule.
+
+### Severe conditions — village review shortlist
+
+This shortlist uses separate reports that name villages. **Severe** is a priority for follow-up in this section. A current level 4 or 5 assessment requires reviewed village supply and demand evidence under the [urgency scale](SUPPLY_URGENCY_SCALE.md).
+
+#### Villages reported to have received tanker water
+
+| Village | Taluka and district | Dated evidence |
+|---|---|---|
+| Borkheda | Dharashiv, Dharashiv | District administration reported one tanker serving the village on 17 October 2026. [District Information Office](https://diodharashiv.blogspot.com/2026/10/blog-post_19.html) |
+| Nandurga | Dharashiv, Dharashiv | District administration reported one tanker serving the village on 17 October 2026. [District Information Office](https://diodharashiv.blogspot.com/2026/10/blog-post_19.html) |
+| Narangwadi | Omerga, Dharashiv | District administration reported two tankers serving the village on 17 October 2026. [District Information Office](https://diodharashiv.blogspot.com/2026/10/blog-post_19.html) |
+| Balsur | Omerga, Dharashiv | District administration reported one tanker serving the village on 17 October 2026. [District Information Office](https://diodharashiv.blogspot.com/2026/10/blog-post_19.html) |
+| Sastur | Lohara, Dharashiv | District administration reported one tanker serving the village on 17 October 2026. [District Information Office](https://diodharashiv.blogspot.com/2026/10/blog-post_19.html) |
+| Ane (Aane) | Junnar, Pune | Reporting on 29 October 2026 said the administration began tanker supply after an extended outage of the Belhe regional scheme. [Urban Acres](https://urbanacres.in/ane-water-crisis-eases-as-tankers-arrive-after-45-day-cut/) |
+| Beed-sangvi (Beedsangavi) | Ashti, Beed | A resident reported seeing a tanker in the village in August 2026. The 1 October account includes a photograph of a tanker there. [Times of India](https://timesofindia.indiatimes.com/city/pune/for-villagers-in-marathwada-drought-began-with-monsoon/articleshow/134608294.cms) |
+
+#### Villages to check for possible tanker need
+
+| Village | Taluka and district | Why check now |
+|---|---|---|
+| Kasegaon | Pandharpur, Solapur | The regional scheme serving Kasegaon and nearby villages had reportedly been out for 20 days as of 31 October 2026. Check whether service has resumed and how much usable water is available locally. [Sakal](https://www.esakal.com/pune/kasegaon-water-crisis) |
+| Nandeshwar | Mangalwedha, Solapur | Named in 9 October coverage of tanker-dependent villages with limited household storage. On 30 October, shortage and tanker use were still reported across the taluka. Check the village's current delivery schedule and available storage. [Times of India](https://timesofindia.indiatimes.com/city/kolhapur/maharashtras-water-crisis-deepens-two-thirds-of-govt-tankers-concentrated-in-just-three-districts/articleshow/134840603.cms), [Sakal](https://www.esakal.com/paschim-maharashtra/solapur/more-than-half-of-mangalwedha-villages-face-severe-water-scarcity-pjp78) |
+| Gonewadi | Mangalwedha, Solapur | Also named in the 9 October coverage. Check whether the current water sources and delivery schedule cover household demand before the next delivery. [Times of India](https://timesofindia.indiatimes.com/city/kolhapur/maharashtras-water-crisis-deepens-two-thirds-of-govt-tankers-concentrated-in-just-three-districts/articleshow/134840603.cms) |
+
+The October reports establish conditions on their stated dates. Current tanker need is unverified for all entries. The shortlist remains separate from the district model's training data and the dashboard's village prediction levels.

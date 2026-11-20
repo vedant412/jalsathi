@@ -4,6 +4,9 @@ from sqlalchemy import create_engine, String, Text, JSON, Float, Integer, Boolea
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from .config import settings
 
+SAMPLE_COMPLAINT_REPORTER = 'jalsathi-sample-complaints'
+COMPLAINT_REFERENCE_PHOTO_KIND = 'complaint_reference_photo'
+
 def uid(): return str(uuid4())
 def now(): return datetime.now(timezone.utc).isoformat()
 class Base(DeclarativeBase): pass

@@ -1,7 +1,7 @@
 import json
 from datetime import datetime,timedelta
 from zoneinfo import ZoneInfo
-from services.api.db import Record
+from services.api.db import Record, Village
 from services.api.calculations import budget
 
 
@@ -58,9 +58,18 @@ def test_daily_pipe_delivery_does_not_require_storage_capacity_and_balance_recon
 
 def test_prediction_queue_respects_scope_and_keeps_reviewed_and_simulated_shortages_separate(setup, tmp_path, monkeypatch):
     from services.api.config import settings
+    from services.api.supply_outlook import FIELD_REPORT_KIND
     from services.worker.village_supply_predictions import SNAPSHOT
 
     c, h, _ = supply_fixture(setup)
+    with setup[1]() as db:
+        db.get(Village, 'TEST-B').district = 'Other district'
+        for key, level, version in [('TEST-A', 4, 1), ('TEST-A', 5, 2), ('TEST-B', 4, 1)]:
+            db.add(Record(kind=FIELD_REPORT_KIND, key=key, version=version, payload={
+                'priority_level': level, 'reported_on': '2026-01-01', 'note': 'Fixture',
+                'source_url': 'https://fixture.test/field-report',
+            }))
+        db.commit()
     monkeypatch.setattr(settings, 'model_artifact_root', str(tmp_path))
     estimate = {'scenarios': {'tight_supply': {'7': 3, '15': 4}, 'lower_supply': {'7': 5, '15': 5}},
                 'reference_date': '2025-12-31', 'household_basis': 'district_median'}
@@ -70,17 +79,37 @@ def test_prediction_queue_respects_scope_and_keeps_reviewed_and_simulated_shorta
     assert c.get(path).status_code == 401
     assert c.get(path, headers=h['f']).status_code == 403
     assert c.get(path+'?days=8', headers=h['a']).status_code == 422
+    assert c.get(path+'?level=6', headers=h['a']).status_code == 422
     assert c.get(path+'?days=7&view=reviewed_shortage', headers=h['a']).json()['rows'] == []
+    priority = c.get(path+'?days=7&level=5', headers=h['a']).json()
+    assert priority['total'] == 1
+    assert priority['rows'][0]['scenario_level'] == 3
+    assert priority['rows'][0]['urgency_level'] == 5
+    assert priority['counts']['urgency_level_counts']['5'] == 1
+    assert priority['counts']['level_counts']['3'] == 1
+    assert priority['district_summaries'][0]['field_priority_counts']['5'] == 1
+    assert c.get(path+'?days=7&level=3', headers=h['a']).json()['rows'] == []
     result = c.get(path+'?days=15&scenario=lower_supply&view=reviewed_shortage', headers=h['a']).json()
     assert result['counts']['villages'] == 1
     assert result['counts']['reviewed_shortage'] == 1
+    assert result['counts']['reviewed_shortfall_litres'] == 400
+    assert result['counts']['level_counts'] == {'0': 0, '1': 0, '2': 0, '3': 0, '4': 0, '5': 1}
+    assert result['district_summaries'] == [{'district': 'Test', **result['counts']}]
+    assert [(row['id'], row['priority_level']) for row in result['field_reports']] == [('TEST-A', 5)]
     row, = result['rows']
     assert row['id'] == 'TEST-A' and row['scenario_level'] == 5
     assert row['reviewed']['shortage_litres'] == 400
     result = c.get(path+'?view=scenario_shortage&limit=1&offset=1', headers=h['s']).json()
     assert result['total'] == 2 and result['counts']['missing_reviewed_inputs'] == 1
     assert len(result['rows']) == 1
+    filtered = c.get(path+'?days=15&scenario=lower_supply&district=Test&level=4', headers=h['s']).json()
+    assert filtered['total'] == 0 and filtered['counts']['level_counts']['5'] == 1
+    assert [row['district'] for row in filtered['district_summaries']] == ['Other district', 'Test']
+    assert [row['id'] for row in filtered['field_reports']] == ['TEST-A']
+    assert filtered['district_summaries'][0]['reviewed_shortfall_litres'] is None
     detail = c.get('/api/v1/villages/TEST-A/supply-outlook', headers=h['a']).json()
     assert detail['prototype']['scenarios'] == estimate['scenarios']
+    assert detail['field_report']['priority_level'] == 5
     assert detail['outlooks'][1]['shortage_litres'] == 400
     assert c.get('/api/v1/villages/TEST-A/supply-outlook', headers=h['o2']).json()['prototype'] is None
+    assert c.get('/api/v1/villages/TEST-A/supply-outlook', headers=h['o2']).json()['field_report'] is None

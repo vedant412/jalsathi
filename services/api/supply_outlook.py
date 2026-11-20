@@ -1,5 +1,6 @@
 """Village supply sufficiency is a water balance, never groundwater depth."""
 import json
+from collections import defaultdict
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +18,7 @@ from services.worker.village_supply_predictions import LEVELS, SCENARIO_METADATA
 router = APIRouter(prefix='/api/v1')
 SECTORS = {'household', 'agriculture', 'livestock', 'other'}
 STAFF = {'admin', 'system_admin', 'official'}
+FIELD_REPORT_KIND = 'supply_field_report'
 
 
 @lru_cache(maxsize=2)
@@ -41,6 +43,37 @@ def scenario_for(snapshot, key):
     return snapshot['villages'].get(key, {'scenarios': {}, 'missing_inputs': ['Scenario estimate unavailable for this village']})
 
 
+def prediction_counts():
+    return dict(villages=0, scenario_scored=0, scenario_shortage=0, reviewed_shortage=0,
+                reviewed_enough=0, missing_reviewed_inputs=0, missing_scenario_inputs=0,
+                reviewed_shortfall_litres=None, level_counts=dict.fromkeys(LEVELS, 0),
+                urgency_level_counts=dict.fromkeys(LEVELS, 0), field_priority_counts=dict.fromkeys(LEVELS, 0))
+
+
+def field_report_data(record):
+    if record is None:
+        return None
+    return {key: record.payload[key] for key in ('priority_level', 'reported_on', 'note', 'source_url')}
+
+
+def count_prediction(counts, level, urgency_level, field_report, reviewed):
+    counts['villages'] += 1
+    if level is None:
+        counts['missing_scenario_inputs'] += 1
+    else:
+        counts['scenario_scored'] += 1
+        counts['level_counts'][level] += 1
+        counts['scenario_shortage'] += int(level >= 2)
+    if urgency_level is not None:
+        counts['urgency_level_counts'][urgency_level] += 1
+    if field_report:
+        counts['field_priority_counts'][urgency_level] += 1
+    bucket = {'not_enough': 'reviewed_shortage', 'enough': 'reviewed_enough', 'insufficient_data': 'missing_reviewed_inputs'}
+    counts[bucket[reviewed['verdict']]] += 1
+    if reviewed['shortage_litres'] is not None:
+        counts['reviewed_shortfall_litres'] = (counts['reviewed_shortfall_litres'] or 0) + reviewed['shortage_litres']
+
+
 @router.get('/supply-predictions')
 def supply_predictions(
     days: int = 7,
@@ -48,6 +81,7 @@ def supply_predictions(
     view: Literal['all', 'reviewed_shortage', 'scenario_shortage', 'insufficient_data'] = 'all',
     district: str = Query('', max_length=200),
     q: str = Query('', max_length=200),
+    level: int | None = Query(None, ge=0, le=5),
     offset: int = Query(0, ge=0),
     limit: int = Query(25, ge=1, le=100),
     u: User = Depends(current),
@@ -71,46 +105,59 @@ def supply_predictions(
     registry = cached_directory_rows('statewide-prediction-directory', (), directory) if u.role == 'system_admin' else directory()
     districts = sorted({row['district'] for row in registry})
     query = q.strip().casefold()
-    villages = [row for row in registry if (not district or row['district'] == district) and (
-        not query or any(query in str(value).casefold() for value in row.values()))]
+    villages = [row for row in registry if not query or any(query in str(value).casefold() for value in row.values())]
     keys = {row['id'] for row in villages}
 
     # Use the same versioned balances as the village details, without queries per village.
     records = {}
-    for record in db.scalars(select(Record).where(Record.kind.in_(['supply', 'baseline', 'supply_source']))
+    for record in db.scalars(select(Record).where(Record.kind.in_(['supply', 'baseline', 'supply_source', FIELD_REPORT_KIND]))
                              .order_by(Record.version.desc())):
         if record.kind == 'supply_source' or record.key.rsplit(':', 1)[0] in keys:
             records.setdefault((record.kind, record.key), record)
 
-    counts = dict(villages=len(villages), scenario_scored=0, scenario_shortage=0,
-                  reviewed_shortage=0, reviewed_enough=0, missing_reviewed_inputs=0, missing_scenario_inputs=0)
+    counts = prediction_counts()
+    districts_counts = defaultdict(prediction_counts)
     results = []
+    field_reports = []
     for village in villages:
         village_id = village['id']
         estimate = scenario_for(snapshot, village_id)
-        level = estimate['scenarios'].get(scenario, {}).get(str(days))
-        counts['scenario_scored' if level is not None else 'missing_scenario_inputs'] += 1
-        if level is not None and level >= 2:
-            counts['scenario_shortage'] += 1
+        scenario_level = estimate['scenarios'].get(scenario, {}).get(str(days))
+        field_report = field_report_data(records.get((FIELD_REPORT_KIND, village_id)))
+        urgency_level = field_report['priority_level'] if field_report else scenario_level
+        draw_counts = estimate.get('scenario_draw_counts', {}).get(scenario, {}).get(str(days))
         reviewed = {'verdict': 'insufficient_data', 'shortage_litres': None}
         if all((kind, f'{village_id}:{sector}') in records for kind in ('baseline', 'supply') for sector in SECTORS):
             balance = summarize(baseline_data(db, village_id, days, records=records, issue=issue), issue)
             reviewed = {key: balance[key] for key in ('verdict', 'shortage_litres', 'first_shortage_date')}
-        bucket = {'not_enough': 'reviewed_shortage', 'enough': 'reviewed_enough', 'insufficient_data': 'missing_reviewed_inputs'}
-        counts[bucket[reviewed['verdict']]] += 1
-        if (view == 'reviewed_shortage' and reviewed['verdict'] != 'not_enough'
-                or view == 'scenario_shortage' and (level is None or level < 2)
-                or view == 'insufficient_data' and reviewed['verdict'] != 'insufficient_data'):
+        count_prediction(districts_counts[village['district']], scenario_level, urgency_level, field_report, reviewed)
+        if district and village['district'] != district:
             continue
-        results.append({**village, 'reviewed': reviewed, 'scenario_level': level,
-                        'scenario_label': LEVELS.get(level), 'reference_date': estimate.get('reference_date'),
+        if field_report:
+            field_reports.append({**village, **field_report})
+        count_prediction(counts, scenario_level, urgency_level, field_report, reviewed)
+        if (view == 'reviewed_shortage' and reviewed['verdict'] != 'not_enough'
+                or view == 'scenario_shortage' and (scenario_level is None or scenario_level < 2)
+                or view == 'insufficient_data' and reviewed['verdict'] != 'insufficient_data'
+                or level is not None and urgency_level != level):
+            continue
+        results.append({**village, 'reviewed': reviewed, 'scenario_level': scenario_level,
+                        'urgency_level': urgency_level, 'field_report': field_report,
+                        'scenario_draw_counts': draw_counts,
+                        'scenario_label': LEVELS.get(scenario_level), 'reference_date': estimate.get('reference_date'),
                         'household_basis': estimate.get('household_basis'), 'missing_scenario_inputs': estimate.get('missing_inputs', [])})
     results.sort(key=lambda row: (row['reviewed']['verdict'] != 'not_enough',
                 -(row['reviewed']['shortage_litres'] or 0),
-                -(row['scenario_level'] if row['scenario_level'] is not None else -1), row['name'].casefold(), row['id']))
+                -(row['urgency_level'] if row['urgency_level'] is not None else -1),
+                row['field_report'] is None, row['name'].casefold(), row['id']))
     return browser_json({'days': days, 'scenario': scenario, 'scenarios': SCENARIO_METADATA, 'issued_on': issue.isoformat(),
             'scenario_generated_at': snapshot['generated_at'], 'scenario_model_run': snapshot['model_run'],
-            'counts': counts, 'districts': districts, 'total': len(results), 'rows': results[offset:offset+limit]}, if_none_match)
+            'scenario_draws': snapshot.get('scenario_draws'),
+            'counts': counts, 'districts': districts, 'level_labels': LEVELS,
+            'field_reports': sorted(field_reports, key=lambda report: (report['reported_on'], report['id']), reverse=True),
+            'district_summaries': [{'district': name, **figures} for name, figures in sorted(districts_counts.items())],
+            'total': len(results), 'rows': results[offset:offset+limit]}, if_none_match,
+            max_age=30 if u.role == 'system_admin' else 0)
 
 
 def summarize(data, issue):
@@ -149,14 +196,17 @@ def supply_outlook(key:str,u:User=Depends(current),db:Session=Depends(session)):
     v = village(db,key)
     issue = datetime.now(ZoneInfo('Asia/Kolkata')).date()
     prototype = None
+    field_report = None
     if u.role in STAFF and scoped(u, v.jurisdiction):
+        field_report = field_report_data(db.scalar(select(Record).where(
+            Record.kind == FIELD_REPORT_KIND, Record.key == key).order_by(Record.version.desc()).limit(1)))
         snapshot = scenario_snapshot()
         prototype = {**scenario_for(snapshot, key), 'assumptions': SCENARIO_METADATA,
                      'generated_at': snapshot['generated_at'], 'model_run': snapshot['model_run']}
     return {'village_id':key,'village_name':v.name,'issued_on':issue.isoformat(),
             'target':'water_supply_sufficiency','units':'litres','scope':'whole_village_all_four_sectors',
             'method':'daily_water_balance_of_reviewed_inputs','model_trained':False,
-            'prototype':prototype,
+            'prototype':prototype, 'field_report':field_report,
             'outlooks':[summarize(baseline_data(db,key,n),issue) for n in (7,15)],
             'assumptions':['Daily demand and net supply remain constant at reviewed rates through each horizon.',
                 'Opening usable storage is assumed available at the start of the first projected day.',

@@ -14,7 +14,17 @@ function IntegrationReadiness({api}:{api:Api}){
 export function AttachmentReview({api,complaint,isAdmin}:{api:Api;complaint:Complaint;isAdmin:boolean}){
  const [items,setItems]=useState<any[]>([]);const [preview,setPreview]=useState('');const [error,setError]=useState('');
  async function refresh(){try{setItems(await api.request('/complaints/'+complaint.id+'/attachments'))}catch(e){setError((e as Error).message)}}
- useEffect(()=>{refresh();return ()=>{if(preview)URL.revokeObjectURL(preview)}},[complaint.id]);
+ useEffect(()=>{if(!complaint.sample)refresh();return ()=>{if(preview)URL.revokeObjectURL(preview)}},[complaint.id,complaint.sample]);
+ if(complaint.sample){
+  const photo=complaint.reference_photo;
+  return <section aria-label="Complaint reference photo"><h3>Reference photo</h3>
+   <p className="muted">This photo illustrates the issue type. It was taken separately from the sample report.</p>
+   {photo && <figure>
+    <img src={photo.image_url} alt={photo.title} loading="lazy" referrerPolicy="no-referrer" style={{width:'100%',maxHeight:350,objectFit:'contain'}}/>
+    <figcaption><a href={photo.source_url} target="_blank" rel="noreferrer">{photo.title}</a> by {photo.creator} · <a href={photo.license_url} target="_blank" rel="noreferrer">{photo.license}</a></figcaption>
+   </figure>}
+  </section>;
+ }
  return <section><h3>Reviewed evidence photos</h3>{items.map(a=><div key={a.id} className="availability"><span>{a.inspection} · {a.size} bytes</span><button className="secondary" onClick={async()=>{try{const r=await fetch(api.base+'/api/v1/attachments/'+a.id+'/content',{headers:{Authorization:'Bearer '+api.token}});if(!r.ok)throw Error('Photo unavailable');if(preview)URL.revokeObjectURL(preview);setPreview(URL.createObjectURL(await r.blob()))}catch(e){setError((e as Error).message)}}}>View photo</button>{isAdmin&&!a.approved_for_officials&&<button onClick={async()=>{try{await api.request('/admin/attachments/'+a.id+'/approve','POST');await refresh()}catch(e){setError((e as Error).message)}}}>Approve for officials</button>}</div>)}{!items.length&&<p className="muted">No published attachments.</p>}{preview&&<img src={preview} alt="Inspected complaint evidence" style={{width:'100%',maxHeight:350,objectFit:'contain'}}/>}<ErrorBox error={error}/></section>
 }
 export function ModelPlot({models}:{models:any[]}){

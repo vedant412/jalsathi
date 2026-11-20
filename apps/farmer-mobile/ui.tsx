@@ -1,3 +1,4 @@
+import {useTranslation} from './i18n';
 import React from 'react';
 import {View,Text,TextInput,Pressable,StyleSheet,ViewStyle,TextInputProps} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
@@ -49,8 +50,9 @@ export function Segmented({options,value,onChange}:{options:{label:string;value:
 }
 
 export function ScreenHeader({title,subtitle,onBack,right}:{title:string;subtitle?:string;onBack?:()=>void;right?:React.ReactNode}){
+ const {t}=useTranslation();
  return <View style={{marginBottom:space.lg}}><View style={{flexDirection:'row',alignItems:'center',gap:space.md}}>
-  {onBack&&<Pressable accessibilityRole="button" accessibilityLabel="Back to home" onPress={onBack} hitSlop={10}><Icon name="arrow-back" size={24} tint={color.text}/></Pressable>}
+  {onBack&&<Pressable accessibilityRole="button" accessibilityLabel={t("Back to home")} onPress={onBack} hitSlop={10}><Icon name="arrow-back" size={24} tint={color.text}/></Pressable>}
   <Text accessibilityRole="header" style={[type.title,{flex:1,fontSize:22}]}>{title}</Text>{right}</View>
   {subtitle&&<Text style={[type.small,{marginTop:space.xs}]}>{subtitle}</Text>}</View>;
 }
@@ -72,24 +74,28 @@ export function EmptyState({icon='water-outline',title,hint}:{icon?:IconName;tit
  return <View style={{alignItems:'center',paddingVertical:space.xl,gap:space.sm}}><View style={[s.rowIcon,{backgroundColor:color.sage,width:52,height:52}]}><Icon name={icon} size={26}/></View><Text style={[type.heading,{textAlign:'center'}]}>{title}</Text>{hint&&<Text style={[type.small,{textAlign:'center',maxWidth:300}]}>{hint}</Text>}</View>;
 }
 
-export function BottomNav({items,active,onSelect}:{items:{key:string;label:string;icon:IconName;iconActive:IconName}[];active:string;onSelect:(k:string)=>void}){
+export function BottomNav({items,active,onSelect}:{items:readonly {key:string;label:string;icon:IconName;iconActive:IconName;prominent?:boolean}[];active:string;onSelect:(k:string)=>void}){
  return <View style={s.nav} accessibilityRole="tablist">{items.map(i=>{const on=i.key===active;return <Pressable key={i.key} accessibilityRole="tab" accessibilityState={{selected:on}} onPress={()=>onSelect(i.key)} style={s.navItem}>
-  <Icon name={on?i.iconActive:i.icon} size={24} tint={on?color.green:color.textMuted}/><Text style={{fontSize:11,fontWeight:on?'700':'500',color:on?color.green:color.textMuted,fontFamily:font}}>{i.label}</Text></Pressable>})}</View>;
+  <View style={[s.navIcon,i.prominent&&s.navProminent,i.prominent&&on&&s.navProminentActive]}>
+   <Icon name={on?i.iconActive:i.icon} size={22} tint={i.prominent&&on?color.bg:on||i.prominent?color.green:color.textMuted}/>
+  </View>
+  <Text numberOfLines={1} style={{fontSize:11,fontWeight:on||i.prominent?'700':'500',color:on||i.prominent?color.greenDark:color.textMuted,fontFamily:font}}>{i.label}</Text></Pressable>})}</View>;
 }
 
 /** Depth chart for real forecast values. Lower on screen means deeper groundwater. */
 export function DepthChart({values,labels,lower,upper}:{values:number[];labels:string[];lower?:(number|null)[];upper?:(number|null)[]}){
+ const {t}=useTranslation();
  const all=[...values,...(lower||[]).filter((x):x is number=>x!=null),...(upper||[]).filter((x):x is number=>x!=null)];
  const min=Math.min(...all),max=Math.max(...all),span=max-min||1,H=120;
  const y=(v:number)=>((v-min)/span)*(H-16)+8;
- return <View accessibilityRole="image" accessibilityLabel="Estimated groundwater depth by day" style={{marginTop:space.md}}>
+ return <View accessibilityRole="image" accessibilityLabel={t("Estimated groundwater depth by day")} style={{marginTop:space.md}}>
   <View style={{height:H,flexDirection:'row',alignItems:'flex-start',gap:4,borderBottomWidth:1,borderBottomColor:color.border}}>
    {values.map((v,i)=>{const lo=lower?.[i],hi=upper?.[i];return <View key={i} style={{flex:1,height:H}}>
     {lo!=null&&hi!=null&&<View style={{position:'absolute',left:'30%',right:'30%',top:y(lo),height:Math.max(2,y(hi)-y(lo)),backgroundColor:color.waterBg,borderRadius:4}}/>}
     <View style={{position:'absolute',left:'38%',width:8,height:8,borderRadius:4,backgroundColor:color.water,top:y(v)-4}}/></View>})}
   </View>
   <View style={{flexDirection:'row',gap:4,marginTop:6}}>{labels.map((l,i)=><Text key={i} style={[type.small,{flex:1,textAlign:'center',fontSize:10}]}>{l}</Text>)}</View>
-  <Text style={[type.small,{marginTop:6}]}>Higher on the chart means shallower water. Shaded bars show the estimated range.</Text>
+  <Text style={[type.small,{marginTop:6}]}>{t("Higher on the chart means shallower water. Shaded bars show the estimated range.")}</Text>
  </View>;
 }
 
@@ -109,5 +115,8 @@ export const s=StyleSheet.create({
  row:{flexDirection:'row',alignItems:'center',gap:space.md,paddingVertical:space.md,paddingHorizontal:space.xs,borderBottomWidth:1,borderBottomColor:color.border},
  rowIcon:{width:44,height:44,borderRadius:radius.input,alignItems:'center',justifyContent:'center'},
  nav:{flexDirection:'row',borderTopWidth:1,borderTopColor:color.border,backgroundColor:color.bg,paddingTop:8,paddingBottom:12},
- navItem:{flex:1,alignItems:'center',gap:2,paddingVertical:4},
+ navItem:{flex:1,alignItems:'center',gap:2,paddingHorizontal:2,paddingVertical:2},
+ navIcon:{width:48,height:32,alignItems:'center',justifyContent:'center'},
+ navProminent:{backgroundColor:color.sage,borderRadius:radius.pill},
+ navProminentActive:{backgroundColor:color.green},
 });

@@ -1,4 +1,4 @@
-"""Score two standardized supply scenarios per registered village and publish a local snapshot."""
+"""Score an ensemble of hypothetical operations per scenario and publish a local snapshot."""
 import argparse
 import hashlib
 import json
@@ -23,6 +23,7 @@ from services.worker.supply_simulation import POLICY, simulate
 from services.worker.village_supply_predictions import SCENARIOS, SNAPSHOT
 
 PUBLIC = Path('data/raw/supply/public-completion')
+DRAWS = 12
 
 
 def digest(path):
@@ -121,33 +122,40 @@ def main(argv=None):
 
     # Equal-size villages in the same district share model inputs under the same assumptions.
     group_items = list(groups.items())
-    for offset in range(0, len(group_items), 512):
-        batch = group_items[offset:offset+512]
+    for offset in range(0, len(group_items), 128):
+        batch = group_items[offset:offset+128]
         for scenario, (_, regime) in SCENARIOS.items():
             features = []
             for (district, size), _ in batch:
                 _, drivers, context = contexts[district]
                 profile = {'jjm_village_id': 'standard-supply-scenario', 'reported_households': size,
                            'observed_on': None, 'jjm_district_code': drivers[0]['district_code_as_reported']}
-                _, examples = simulate(profile, drivers, rotate_weather=False, regime_index=regime)
-                features.append({**examples[0]['features'], **context})
+                # Use the same sequence of hypothetical operating conditions statewide.
+                # A village ID must not determine whether it appears to need help.
+                for draw in range(DRAWS):
+                    _, examples = simulate(profile, drivers, seed=1729 + draw, rotate_weather=False, regime_index=regime)
+                    features.append({**examples[0]['features'], **context})
             predictions = {}
             for horizon, (model, columns) in models.items():
                 matrix = np.asarray([[row.get(column, np.nan) for column in columns] for row in features], dtype=np.float32)
                 scores = model.predict_proba(matrix)
-                if scores.shape != (len(batch), 6) or not np.isfinite(scores).all():
+                if scores.shape != (len(features), len(POLICY['levels'])) or not np.isfinite(scores).all():
                     raise ValueError('Model returned invalid scores')
-                predictions[str(horizon)] = scores.argmax(axis=1).tolist()
+                classes = scores.argmax(axis=1).reshape(len(batch), DRAWS)
+                predictions[str(horizon)] = [np.bincount(row, minlength=len(POLICY['levels'])).tolist() for row in classes]
             for i, (_, same_inputs) in enumerate(batch):
-                levels = {horizon: values[i] for horizon, values in predictions.items()}
+                counts = {horizon: values[i] for horizon, values in predictions.items()}
+                levels = {horizon: max(range(len(values)), key=lambda level: (values[level], level))
+                          for horizon, values in counts.items()}
                 for entry in same_inputs:
                     entry['scenarios'][scenario] = levels
-        if offset % 4096 == 0:
+                    entry.setdefault('scenario_draw_counts', {})[scenario] = counts
+        if offset % 2048 == 0:
             print(f'Scored {min(offset+len(batch), len(groups)):,} of {len(groups):,} distinct input groups', flush=True)
 
     scored = sum(bool(entry['scenarios']) for entry in entries.values())
     snapshot = {'schema': 1, 'generated_at': datetime.now(timezone.utc).isoformat(),
-                'model_run': run_id, 'villages': entries}
+                'model_run': run_id, 'scenario_draws': DRAWS, 'villages': entries}
     path = root/SNAPSHOT
     temporary = path.with_name(f'.{path.name}.{uuid4().hex}.tmp')
     try:

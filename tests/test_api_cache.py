@@ -70,8 +70,12 @@ def test_scoped_prediction_request_does_not_reuse_statewide_cache(setup, monkeyp
     path = '/api/v1/supply-predictions'
     statewide = client.get(path, headers=headers['s'])
     assert statewide.json()['total'] == 2 and len(redis.ttls) == 1
+    assert statewide.headers['cache-control'] == 'private, max-age=30, must-revalidate'
+    revalidated = client.get(path, headers={**headers['s'], 'If-None-Match': statewide.headers['etag']})
+    assert revalidated.status_code == 304 and revalidated.headers['cache-control'] == statewide.headers['cache-control']
     scoped = client.get(path, headers={**headers['a'], 'If-None-Match': statewide.headers['etag']})
     assert scoped.status_code == 200 and scoped.json()['total'] == 1
+    assert scoped.headers['cache-control'] == 'private, no-cache'
     assert scoped.json()['rows'][0]['id'] == 'TEST-A'
     with factory() as db:
         db.get(Village, 'TEST-A').jurisdiction = 'scope-b'

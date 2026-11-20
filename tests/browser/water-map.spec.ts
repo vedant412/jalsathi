@@ -1,20 +1,67 @@
 import {test,expect} from '@playwright/test';
 import {existsSync} from 'node:fs';
 
+test('statewide water estimates reuse the browser cache and refresh revalidates',async({page})=>{
+ await page.goto('http://localhost:5183');
+ await expect(page.getByLabel('API address')).toHaveCount(0);
+ await page.getByLabel('Email',{exact:true}).fill('operator@fixture.test');
+ await page.getByLabel('Password',{exact:true}).fill('fixture-password-123');
+ await page.getByRole('button',{name:'Sign in →',exact:true}).click();
+ const water=page.getByRole('button',{name:'Water estimates',exact:true});
+ const client=await page.context().newCDPSession(page);
+ await client.send('Network.enable');
+ const requests=new Map<string,string>();
+ let cached=false;
+ let revalidated=false;
+ const target=(url:string)=>url.includes('/api/v1/supply-predictions?')&&url.includes('limit=25');
+ client.on('Network.requestWillBeSent',event=>requests.set(event.requestId,event.request.url));
+ client.on('Network.requestServedFromCache',event=>{if(target(requests.get(event.requestId)??''))cached=true;});
+ client.on('Network.responseReceived',event=>{if(target(event.response.url)&&event.response.fromDiskCache)cached=true;});
+ client.on('Network.responseReceivedExtraInfo',event=>{
+  if(target(requests.get(event.requestId)??'')&&event.statusCode===304)revalidated=true;
+ });
+ await water.click();
+ await expect(page.getByRole('region',{name:'Village counts by urgency'})).toBeVisible();
+ await page.getByRole('button',{name:'Overview',exact:true}).click();
+ await water.click();
+ await expect.poll(()=>cached).toBe(true);
+ await expect(page.getByRole('region',{name:'Village counts by urgency'})).toBeVisible();
+ await page.getByRole('button',{name:'Refresh',exact:true}).click();
+ await expect.poll(()=>revalidated).toBe(true);
+});
+
 test('water estimates targets seven and fifteen day supply sufficiency',async({page})=>{
  await page.goto('http://localhost:5183');
- await page.getByLabel('API address').fill('http://127.0.0.1:8011');
  await page.getByLabel('Email',{exact:true}).fill('admin@fixture.test');
  await page.getByLabel('Password',{exact:true}).fill('fixture-password-123');
  await page.getByRole('button',{name:'Sign in →',exact:true}).click();
  const predictions=page.getByRole('region',{name:'Village water predictions'});
- await expect(predictions.getByText('3 · High',{exact:true})).toBeVisible();
+ const modeledVillage=predictions.getByRole('row',{name:/TEST FIXTURE VILLAGE/});
+ await expect(modeledVillage).toContainText('Level 3 · High');
+ await expect(modeledVillage).not.toContainText('runs showed shortage');
  await predictions.getByRole('button',{name:'TEST FIXTURE VILLAGE',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Will the village have enough water?'})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Prototype estimates',exact:true})).toBeVisible();
+ const heatMap=predictions.getByRole('region',{name:'District heat map'});
+ await expect(heatMap.getByRole('button',{name:/Filter to Pune.*Level 4: 0.*Level 5: 1.*1 from field reports/})).toBeVisible();
+ await heatMap.getByLabel('Map measure').selectOption('survey');
+ await heatMap.getByRole('button',{name:/Filter to Pune.*16% with inadequate tap water/}).click();
+ await expect(heatMap.getByText(/79.9% adequate.*16% inadequate/)).toBeVisible();
+ await expect(predictions.getByLabel('Prediction district')).toHaveValue('Pune');
+ await expect(heatMap.getByRole('button',{name:/Filter to Pune/})).toHaveAttribute('aria-pressed','true');
+ await heatMap.getByLabel('Map measure').selectOption('reviewed');
+ await expect(heatMap.getByRole('button',{name:/Filter to Pune.*No villages assessed/})).toBeVisible();
+ await heatMap.getByLabel('Map measure').selectOption('scenario');
  await predictions.getByLabel('Prediction horizon').selectOption('15');
  await predictions.getByLabel('Supply scenario').selectOption('lower_supply');
- await expect(predictions.getByText('5 · Critical',{exact:true})).toBeVisible();
+ await expect(modeledVillage).toContainText('Level 5 · Critical');
+ const urgency=predictions.getByRole('region',{name:'Village counts by urgency'});
+ await expect(urgency.getByRole('button',{name:/Level 5 · Critical/}).locator('strong')).toHaveText('2');
+ await urgency.getByRole('button',{name:/Level 4 · Severe/}).click();
+ await expect(predictions.getByText('No villages match these filters.')).toBeVisible();
+ await urgency.getByRole('button',{name:/Level 5 · Critical/}).click();
+ await expect(modeledVillage).toContainText('Level 5 · Critical');
+ await expect(predictions.getByRole('row',{name:/FIELD PRIORITY FIXTURE/})).toContainText('No model estimate available');
  await predictions.getByLabel('Show villages').selectOption('reviewed_shortage');
  await expect(predictions.getByText('No villages match these filters.')).toBeVisible();
  await page.getByLabel('Search registry').fill('TEST FIXTURE');
@@ -35,11 +82,10 @@ test('water atlas selects a village, distinguishes connections and exposes dated
  await page.route('**/api/v1/water-data/map?*',r=>r.fulfill({json:{type:'FeatureCollection',features:[point],total:1}}));
  await page.route('**/api/v1/villages/TEST-E2E/water-map',r=>r.fulfill({json:{type:'FeatureCollection',features:[point,pipe],village:{id:'TEST-E2E',name:'TEST FIXTURE VILLAGE',district:'TEST district',taluka:'TEST taluka',centre:[74.4,18.2],location_status:'reviewed'},linked_count:1,context_count:1,pipelines_available:true,message:'TEST recorded connection and district context'}}));
  await page.goto('http://localhost:5183');
- await page.getByLabel('API address').fill('http://127.0.0.1:8011');
  await page.getByLabel('Email',{exact:true}).fill('admin@fixture.test');
  await page.getByLabel('Password',{exact:true}).fill('fixture-password-123');
  await page.getByRole('button',{name:'Sign in →',exact:true}).click();
- await page.getByRole('button',{name:'Maps',exact:true}).click();
+ await page.getByRole('button',{name:'Data',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Follow the water.'})).toBeVisible();
  await expect(page.getByRole('region',{name:'Interactive Maharashtra water sources map'})).toBeVisible();
  await page.getByLabel('Find your village').fill('TEST FIXTURE');
@@ -64,11 +110,10 @@ test('water atlas selects a village, distinguishes connections and exposes dated
 test('published Maharashtra snapshot renders real water layers and district context',async({page})=>{
  test.skip(!existsSync('data/water/stations.geojson'),'Official local snapshot is required for this visual check');
  await page.goto('http://localhost:5183');
- await page.getByLabel('API address').fill('http://127.0.0.1:8011');
  await page.getByLabel('Email',{exact:true}).fill('admin@fixture.test');
  await page.getByLabel('Password',{exact:true}).fill('fixture-password-123');
  await page.getByRole('button',{name:'Sign in →',exact:true}).click();
- await page.getByRole('button',{name:'Maps',exact:true}).click();
+ await page.getByRole('button',{name:'Data',exact:true}).click();
  await page.getByLabel('Map district').selectOption('Satara');
  await expect(page.locator('.atlas-source-item').first()).toBeVisible({timeout:25000});
  await expect(page.locator('.atlas-controls').last()).not.toContainText('Loading published layers');
@@ -82,11 +127,10 @@ test('published Maharashtra snapshot renders real water layers and district cont
 
 test('village source review records evidence without inventing delivery or coordinates',async({page})=>{
  await page.goto('http://localhost:5183');
- await page.getByLabel('API address').fill('http://127.0.0.1:8011');
  await page.getByLabel('Email',{exact:true}).fill('admin@fixture.test');
  await page.getByLabel('Password',{exact:true}).fill('fixture-password-123');
  await page.getByRole('button',{name:'Sign in →',exact:true}).click();
- await page.getByRole('button',{name:'Maps',exact:true}).click();
+ await page.getByRole('button',{name:'Data',exact:true}).click();
  await page.getByLabel('Find your village').fill('TEST FIXTURE');
  await page.getByRole('button',{name:'Search villages',exact:true}).click();
  await page.getByLabel('Map village').selectOption('TEST-E2E');
@@ -113,11 +157,10 @@ test('village source review records evidence without inventing delivery or coord
 test('published industrial pipes appear as reference assets without village supply claims',async({page})=>{
  test.skip(!existsSync('data/water/utility-network.geojson'),'Public utility snapshot is required');
  await page.goto('http://localhost:5183');
- await page.getByLabel('API address').fill('http://127.0.0.1:8011');
  await page.getByLabel('Email',{exact:true}).fill('admin@fixture.test');
  await page.getByLabel('Password',{exact:true}).fill('fixture-password-123');
  await page.getByRole('button',{name:'Sign in →',exact:true}).click();
- await page.getByRole('button',{name:'Maps',exact:true}).click();
+ await page.getByRole('button',{name:'Data',exact:true}).click();
  await page.getByRole('button',{name:'Pipes & network assets',exact:true}).click();
  const industrial=page.locator('.atlas-source-item').filter({hasText:'Industrial network'}).first();
  await expect(industrial).toBeVisible({timeout:25000});
