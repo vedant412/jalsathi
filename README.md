@@ -1,5 +1,11 @@
 # JalSathi
 
+## Product demo
+
+https://github.com/user-attachments/assets/2c03305e-752a-4c42-8607-f684f47f9c90
+
+[Download the full-resolution MP4](https://raw.githubusercontent.com/vedant412/jalsathi/main/JalSathi_Product_Demo.mp4)
+
 Offline 7/15-day **water-supply** candidate training: run `train_offline.cmd` from CMD or `.\train_offline.cmd` from PowerShell. It reads local village-operation logs and makes no API/Neon calls. Commands, input template and missing-data behavior are documented in [Offline supply training](docs/OFFLINE_SUPPLY_TRAINING.md). Public hydrological archives alone do not provide the required village supply targets.
 
 Training now defaults to the project's [0-5 supply-urgency scale](docs/SUPPLY_URGENCY_SCALE.md): level 5 means reviewed tanker need within seven days. It additionally needs historical outcome labels. Use `--target sufficiency` for the earlier binary enough/shortage candidates. Neither target is an official climate-drought classification.
