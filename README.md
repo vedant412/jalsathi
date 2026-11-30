@@ -2,7 +2,7 @@
 
 ## Product demo
 
-https://github.com/user-attachments/assets/2c03305e-752a-4c42-8607-f684f47f9c90
+https://github.com/user-attachments/assets/59835a2b-5adc-49f5-ab46-b6ba42e16a89
 
 [Download the full-resolution MP4](https://raw.githubusercontent.com/vedant412/jalsathi/main/JalSathi_Product_Demo.mp4)
 
